@@ -1,3 +1,4 @@
+from app.models.auth import User
 from app.models.fleet import (
     Driver,
     DriverCategory,
@@ -31,6 +32,7 @@ __all__ = [
     "Tariff",
     "TransportRequest",
     "Trip",
+    "User",
     "Vehicle",
     "VehicleModel",
     "Waybill",

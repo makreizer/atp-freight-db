@@ -139,6 +139,18 @@ CREATE TABLE fuelings (
     total_sum       NUMERIC(12, 2) NOT NULL CHECK (total_sum >= 0)
 );
 
+-- 16. Пользователи приложения (Базовое задание 1)
+CREATE TABLE users (
+    id              INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    username        VARCHAR(64)  NOT NULL UNIQUE,
+    full_name       VARCHAR(150) NOT NULL,
+    password_hash   VARCHAR(255) NOT NULL,
+    role            VARCHAR(20)  NOT NULL CHECK (role IN ('admin', 'dispatcher', 'mechanic')),
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    token_version   INTEGER      NOT NULL DEFAULT 1 CHECK (token_version >= 1),
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Индексы по внешним ключам и часто фильтруемым атрибутам
 CREATE INDEX idx_transport_requests_client_id ON transport_requests(client_id);
 CREATE INDEX idx_transport_requests_status_date ON transport_requests(status, request_date);
