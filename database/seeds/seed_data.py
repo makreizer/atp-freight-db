@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import os
 from pathlib import Path
 import random
 import sys
@@ -25,10 +26,12 @@ from app.models import (
     Tariff,
     TransportRequest,
     Trip,
+    User,
     Vehicle,
     VehicleModel,
     Waybill,
 )
+from app.security import hash_password
 
 fake = Faker("ru_RU")
 STATUSES = ("new", "confirmed", "in_progress", "completed", "cancelled")
@@ -36,6 +39,32 @@ CARGO_ITEMS = ("Стройматериалы", "Металлопрокат", "О
 SERVICE_TYPES = ("Плановое ТО-1", "Плановое ТО-2", "Замена масла и фильтров", "Ремонт тормозов", "Диагностика ходовой")
 CITIES = ("Белгород", "Воронеж", "Курск", "Орёл", "Липецк", "Тула", "Москва", "Тамбов", "Ростов-на-Дону", "Старый Оскол")
 PLATE_LETTERS = ("А", "В", "Е", "К", "М", "Н", "О", "Р", "С", "Т", "У", "Х")
+
+DEMO_USERS = (
+    ("admin", "Администратор системы", "SEED_ADMIN_PASSWORD", "Admin1234!", "admin"),
+    ("dispatcher", "Иванова Елена Сергеевна", "SEED_DISPATCHER_PASSWORD", "Dispatcher1234!", "dispatcher"),
+    ("mechanic", "Петров Алексей Николаевич", "SEED_MECHANIC_PASSWORD", "Mechanic1234!", "mechanic"),
+)
+
+
+def seed_users(db: Session) -> int:
+    existing = set(db.scalars(select(User.username)).all())
+    created: list[User] = []
+    for username, full_name, env_key, default_pwd, role in DEMO_USERS:
+        if username not in existing:
+            password = os.getenv(env_key, default_pwd)
+            created.append(
+                User(
+                    username=username,
+                    full_name=full_name,
+                    password_hash=hash_password(password),
+                    role=role,
+                )
+            )
+    if created:
+        db.add_all(created)
+        db.flush()
+    return len(created)
 
 
 def seed_reference_tables(db: Session) -> tuple[list[LicenseCategory], list[VehicleModel], list[Tariff]]:
@@ -246,6 +275,7 @@ def run_seed() -> None:
     random.seed(42)
     Faker.seed(42)
     with SessionLocal() as db:
+        created_users = seed_users(db)
         existing_count = db.scalar(select(func.count(Client.id))) or 0
         if existing_count == 0:
             categories, models, tariffs = seed_reference_tables(db)
@@ -258,7 +288,10 @@ def run_seed() -> None:
             seed_fuelings(db, vehicles, trips, count=1200)
             seed_maintenance(db, vehicles, count=1100)
             db.commit()
-            print("Тестовые данные успешно сгенерированы.")
+            print(f"Тестовые данные сгенерированы (добавлено пользователей: {created_users}).")
+        elif created_users > 0:
+            db.commit()
+            print(f"Добавлено тестовых пользователей: {created_users}.")
         else:
             print("База данных уже содержит записи, генерация пропущена.")
 
