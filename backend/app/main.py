@@ -6,10 +6,12 @@ from sqlalchemy.orm import Session
 from app import models  # noqa: F401
 from app.database import get_db
 from app.routers.auth import router as auth_router
+from app.routers.drivers import router as drivers_router
+from app.routers.fleet import router as fleet_router
 
 app = FastAPI(
     title="ATP Freight Management API",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 app.add_middleware(
@@ -21,6 +23,8 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(fleet_router)
+app.include_router(drivers_router)
 
 
 @app.get("/health")
