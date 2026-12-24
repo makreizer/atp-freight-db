@@ -9,10 +9,12 @@ from app.routers.auth import router as auth_router
 from app.routers.drivers import router as drivers_router
 from app.routers.fleet import router as fleet_router
 from app.routers.logistics_refs import router as logistics_refs_router
+from app.routers.requests import router as requests_router
+from app.routers.trips import router as trips_router
 
 app = FastAPI(
     title="ATP Freight Management API",
-    version="0.4.0",
+    version="0.5.0",
 )
 
 app.add_middleware(
@@ -27,6 +29,8 @@ app.include_router(auth_router)
 app.include_router(fleet_router)
 app.include_router(drivers_router)
 app.include_router(logistics_refs_router)
+app.include_router(requests_router)
+app.include_router(trips_router)
 
 
 @app.get("/health")
