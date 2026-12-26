@@ -4,15 +4,15 @@ services:
     container_name: atp_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-atp_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atp_password}
+      POSTGRES_USER: ${POSTGRES_USER:-atp_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atp_strong_password_2026}
       POSTGRES_DB: ${POSTGRES_DB:-atp_freight}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-atp_user} -d ${POSTGRES_DB:-atp_freight}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-atp_app} -d ${POSTGRES_DB:-atp_freight}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -39,10 +39,15 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atp_user}:${POSTGRES_PASSWORD:-atp_password}@postgres:5432/${POSTGRES_DB:-atp_freight}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-atp_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atp_strong_password_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-atp_freight}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atp_app}:${POSTGRES_PASSWORD:-atp_strong_password_2026}@postgres:5432/${POSTGRES_DB:-atp_freight}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production-atp-secret}
+      SECRET_KEY: ${SECRET_KEY:-atp-dev-super-secret-key-2026}
     ports:
       - "8000:8000"
     volumes:
