@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app import models  # noqa: F401
 from app.cache import check_redis_health
 from app.database import get_db
+from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
 from app.routers.drivers import router as drivers_router
 from app.routers.fleet import router as fleet_router
@@ -16,12 +17,12 @@ from app.routers.trips import router as trips_router
 
 app = FastAPI(
     title="ATP Freight Management API",
-    version="0.6.0",
+    version="0.7.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -34,6 +35,7 @@ app.include_router(logistics_refs_router)
 app.include_router(requests_router)
 app.include_router(trips_router)
 app.include_router(reports_router)
+app.include_router(admin_router)
 
 
 @app.get("/health")
