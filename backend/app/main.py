@@ -4,17 +4,19 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import models  # noqa: F401
+from app.cache import check_redis_health
 from app.database import get_db
 from app.routers.auth import router as auth_router
 from app.routers.drivers import router as drivers_router
 from app.routers.fleet import router as fleet_router
 from app.routers.logistics_refs import router as logistics_refs_router
+from app.routers.reports import router as reports_router
 from app.routers.requests import router as requests_router
 from app.routers.trips import router as trips_router
 
 app = FastAPI(
     title="ATP Freight Management API",
-    version="0.5.0",
+    version="0.6.0",
 )
 
 app.add_middleware(
@@ -31,9 +33,14 @@ app.include_router(drivers_router)
 app.include_router(logistics_refs_router)
 app.include_router(requests_router)
 app.include_router(trips_router)
+app.include_router(reports_router)
 
 
 @app.get("/health")
 def health_check(db: Session = Depends(get_db)) -> dict[str, str]:
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "database": "connected"}
+    return {
+        "status": "ok",
+        "database": "connected",
+        "redis": check_redis_health(),
+    }
