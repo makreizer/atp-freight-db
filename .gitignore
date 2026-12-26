@@ -29,3 +29,6 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Database backup dumps
+database/backup/dumps/
