@@ -1,5 +1,9 @@
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -15,14 +19,21 @@ from app.routers.reports import router as reports_router
 from app.routers.requests import router as requests_router
 from app.routers.trips import router as trips_router
 
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+
 app = FastAPI(
     title="ATP Freight Management API",
-    version="0.7.0",
+    version="0.8.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -46,3 +57,11 @@ def health_check(db: Session = Depends(get_db)) -> dict[str, str]:
         "database": "connected",
         "redis": check_redis_health(),
     }
+
+
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def serve_frontend() -> FileResponse:
+        return FileResponse(FRONTEND_DIR / "index.html")
