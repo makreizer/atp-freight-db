@@ -1,0 +1,10 @@
+.git
+.gitignore
+.venv
+venv
+.env
+**/__pycache__
+**/*.pyc
+database/backup/dumps
+frontend/node_modules
+docs
