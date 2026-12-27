@@ -4,14 +4,16 @@ let activeReportChart = null
 
 window.Pages.reports = async function renderReportsPage() {
   const content = document.getElementById('page-content')
+  const role = Api.getUser()?.role || ''
 
-  const REPORTS = [
+  const ALL_REPORTS = [
     {
       id: 'client-revenue',
       label: 'Выручка по клиентам',
       icon: 'bi-building',
       hasLimit: true,
       hasStatus: false,
+      roles: ['admin', 'dispatcher'],
     },
     {
       id: 'fleet-utilization',
@@ -19,6 +21,7 @@ window.Pages.reports = async function renderReportsPage() {
       icon: 'bi-truck',
       hasLimit: false,
       hasStatus: false,
+      roles: ['admin', 'dispatcher', 'mechanic'],
     },
     {
       id: 'fuel-analysis',
@@ -26,6 +29,7 @@ window.Pages.reports = async function renderReportsPage() {
       icon: 'bi-fuel-pump',
       hasLimit: false,
       hasStatus: false,
+      roles: ['admin', 'mechanic'],
     },
     {
       id: 'maintenance-control',
@@ -33,6 +37,7 @@ window.Pages.reports = async function renderReportsPage() {
       icon: 'bi-wrench-adjustable',
       hasLimit: false,
       hasStatus: true,
+      roles: ['admin', 'dispatcher', 'mechanic'],
     },
     {
       id: 'driver-performance',
@@ -40,8 +45,16 @@ window.Pages.reports = async function renderReportsPage() {
       icon: 'bi-person-check',
       hasLimit: true,
       hasStatus: false,
+      roles: ['admin', 'dispatcher'],
     },
   ]
+
+  const REPORTS = ALL_REPORTS.filter((r) => r.roles.includes(role))
+
+  if (REPORTS.length === 0) {
+    content.innerHTML = UI.errorHtml('У вашей роли нет доступных аналитических отчётов')
+    return
+  }
 
   const MAINT_STATUS_META = {
     ok: { label: 'В норме', badge: 'text-bg-success', color: '#198754' },
@@ -50,8 +63,13 @@ window.Pages.reports = async function renderReportsPage() {
     no_records: { label: 'Нет записей', badge: 'text-bg-secondary', color: '#6c757d' },
   }
 
+  const defaultReportId =
+    role === 'mechanic' && REPORTS.some((r) => r.id === 'maintenance-control')
+      ? 'maintenance-control'
+      : REPORTS[0].id
+
   const state = {
-    reportId: 'client-revenue',
+    reportId: defaultReportId,
     dateFrom: '',
     dateTo: '',
     limit: '25',
@@ -487,7 +505,6 @@ window.Pages.reports = async function renderReportsPage() {
       }
     }
 
-    // driver-performance
     const trips = items.reduce((s, r) => s + Number(r.trips_count || 0), 0)
     const dist = items.reduce((s, r) => s + Number(r.total_distance_km || 0), 0)
     const rev = items.reduce((s, r) => s + Number(r.total_revenue || 0), 0)

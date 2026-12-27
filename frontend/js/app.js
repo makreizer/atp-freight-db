@@ -18,12 +18,12 @@ const NAV_ITEMS = [
   { id: 'maintenance', label: 'Заправки и ТО', icon: 'bi-wrench-adjustable', roles: ['admin', 'mechanic'] },
 
   { section: 'Аналитика и система' },
-  { id: 'reports', label: 'Отчёты (CSV / PDF)', icon: 'bi-bar-chart-line', roles: ['admin', 'dispatcher'] },
+  { id: 'reports', label: 'Отчёты (CSV / PDF)', icon: 'bi-bar-chart-line', roles: ['admin', 'dispatcher', 'mechanic'] },
   { id: 'admin', label: 'Администрирование', icon: 'bi-shield-lock', roles: ['admin'] },
 ]
 
 let activeSection = 'dashboard'
-let revenueChart = null
+let dashboardChart = null
 
 const moneyFmt = new Intl.NumberFormat('ru-RU', {
   style: 'currency',
@@ -42,6 +42,7 @@ function escapeHtml(value) {
 }
 
 function showLoginView() {
+  activeSection = 'dashboard'
   document.getElementById('app-view').classList.add('d-none')
   document.getElementById('login-view').classList.remove('d-none')
 }
@@ -51,6 +52,13 @@ function showAppView() {
   if (!user) {
     showLoginView()
     return
+  }
+
+  const allowedSection = NAV_ITEMS.some(
+    (item) => item.id === activeSection && item.roles?.includes(user.role)
+  )
+  if (!allowedSection) {
+    activeSection = 'dashboard'
   }
 
   document.getElementById('login-view').classList.add('d-none')
@@ -149,7 +157,173 @@ function navigateTo(sectionId) {
   `
 }
 
+async function renderMechanicDashboard(forceRefresh = false) {
+  const content = document.getElementById('page-content')
+  content.innerHTML = UI.loadingHtml('Загрузка технической сводки автопарка...')
+
+  const STATUS_META = {
+    overdue: { label: 'Просрочено', badge: 'text-bg-danger', color: '#dc3545', order: 0 },
+    soon: { label: 'Скоро ТО', badge: 'text-bg-warning', color: '#f59e0b', order: 1 },
+    no_records: { label: 'Нет записей', badge: 'text-bg-secondary', color: '#6c757d', order: 2 },
+    ok: { label: 'В норме', badge: 'text-bg-success', color: '#198754', order: 3 },
+  }
+
+  try {
+    const report = await Api.request(`/api/reports/maintenance-control?refresh=${forceRefresh}`)
+    const items = [...(report.items || [])].sort(
+      (a, b) =>
+        (STATUS_META[a.maintenance_status]?.order ?? 9) -
+        (STATUS_META[b.maintenance_status]?.order ?? 9)
+    )
+
+    const counts = { overdue: 0, soon: 0, ok: 0, no_records: 0 }
+    items.forEach((r) => {
+      if (counts[r.maintenance_status] !== undefined) counts[r.maintenance_status] += 1
+    })
+    const totalMaintCost = items.reduce((sum, r) => sum + Number(r.total_maintenance_cost || 0), 0)
+
+    const cacheBadge = report.cached
+      ? `<span class="badge text-bg-info"><i class="bi bi-lightning-fill me-1"></i>Из кэша Redis</span>`
+      : `<span class="badge text-bg-secondary"><i class="bi bi-database me-1"></i>Свежий расчёт БД</span>`
+
+    content.innerHTML = `
+      <div class="row g-3 mb-4">
+        <div class="col-md-3">
+          <div class="kpi-card">
+            <div class="kpi-label">Всего ТС в парке</div>
+            <div class="kpi-value">${items.length}</div>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="kpi-card">
+            <div class="kpi-label">Просрочено ТО</div>
+            <div class="kpi-value text-danger">${counts.overdue}</div>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="kpi-card">
+            <div class="kpi-label">Приближается ТО</div>
+            <div class="kpi-value text-warning">${counts.soon}</div>
+          </div>
+        </div>
+        <div class="col-md-3">
+          <div class="kpi-card">
+            <div class="kpi-label">Затраты на ТО и ремонты</div>
+            <div class="kpi-value text-primary">${moneyFmt.format(totalMaintCost)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card mb-4">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+          <div class="d-flex align-items-center gap-2">
+            <h3 class="h6 fw-bold mb-0">Состояние автопарка по регламенту ТО</h3>
+            ${cacheBadge}
+          </div>
+          <div class="d-flex gap-2">
+            <button id="btn-go-maint" class="btn btn-outline-primary btn-sm">
+              <i class="bi bi-wrench-adjustable me-1"></i>Перейти в ТО и заправки
+            </button>
+            <button id="btn-refresh-dash" class="btn btn-outline-secondary btn-sm">
+              <i class="bi bi-arrow-clockwise me-1"></i>Пересчитать
+            </button>
+            <button id="btn-export-pdf" class="btn btn-primary btn-sm">
+              <i class="bi bi-file-earmark-pdf me-1"></i>Скачать PDF
+            </button>
+          </div>
+        </div>
+        <div style="height: 270px">
+          <canvas id="dashboard-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h3 class="h6 fw-bold mb-3">Приоритетный список машин на обслуживание</h3>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Госномер</th>
+                <th>Модель</th>
+                <th>Статус</th>
+                <th>Последнее ТО</th>
+                <th class="text-end">С последнего ТО</th>
+                <th class="text-end">Регламент</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${items
+                .slice(0, 15)
+                .map((row) => {
+                  const sm = STATUS_META[row.maintenance_status] || {
+                    label: row.maintenance_status,
+                    badge: 'text-bg-light',
+                  }
+                  return `
+                    <tr>
+                      <td><span class="badge text-bg-light border text-dark font-monospace">${escapeHtml(row.plate_number)}</span></td>
+                      <td class="fw-medium">${escapeHtml(row.model_name)}</td>
+                      <td><span class="badge ${sm.badge}">${sm.label}</span></td>
+                      <td class="small text-nowrap">
+                        ${row.last_service_date ? `${UI.formatDate(row.last_service_date)} (${UI.formatNumber(row.last_service_mileage)} км)` : '—'}
+                      </td>
+                      <td class="text-end small text-nowrap">
+                        ${row.km_since_service !== null ? `<strong>${UI.formatNumber(row.km_since_service)} км</strong> / ${row.days_since_service} дн.` : '—'}
+                      </td>
+                      <td class="text-end small text-secondary text-nowrap">
+                        ${UI.formatNumber(row.service_interval_km)} км / ${row.service_interval_days} дн.
+                      </td>
+                    </tr>
+                  `
+                })
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `
+
+    document.getElementById('btn-go-maint').addEventListener('click', () => navigateTo('maintenance'))
+    document.getElementById('btn-refresh-dash').addEventListener('click', () => renderMechanicDashboard(true))
+    document.getElementById('btn-export-pdf').addEventListener('click', async () => {
+      try {
+        await Api.downloadFile('/api/reports/maintenance-control/export?format=pdf', 'maintenance_control.pdf')
+      } catch (err) {
+        UI.toast(err.message, 'danger')
+      }
+    })
+
+    const ctx = document.getElementById('dashboard-chart')
+    if (dashboardChart) dashboardChart.destroy()
+    const keys = ['overdue', 'soon', 'ok', 'no_records']
+    dashboardChart = new Chart(ctx, {
+      type: 'doughnut',
+      data: {
+        labels: keys.map((k) => `${STATUS_META[k].label} (${counts[k]})`),
+        datasets: [
+          {
+            data: keys.map((k) => counts[k]),
+            backgroundColor: keys.map((k) => STATUS_META[k].color),
+            borderWidth: 2,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: 'right' } },
+      },
+    })
+  } catch (err) {
+    content.innerHTML = UI.errorHtml(err.message)
+  }
+}
+
 async function renderDashboard(forceRefresh = false) {
+  if (Api.getUser()?.role === 'mechanic') {
+    return renderMechanicDashboard(forceRefresh)
+  }
+
   const content = document.getElementById('page-content')
   content.innerHTML = UI.loadingHtml('Загрузка данных дашборда...')
 
@@ -209,7 +383,7 @@ async function renderDashboard(forceRefresh = false) {
           </div>
         </div>
         <div style="height: 300px">
-          <canvas id="revenue-chart"></canvas>
+          <canvas id="dashboard-chart"></canvas>
         </div>
       </div>
 
@@ -257,11 +431,11 @@ async function renderDashboard(forceRefresh = false) {
       }
     })
 
-    const ctx = document.getElementById('revenue-chart')
-    if (revenueChart) {
-      revenueChart.destroy()
+    const ctx = document.getElementById('dashboard-chart')
+    if (dashboardChart) {
+      dashboardChart.destroy()
     }
-    revenueChart = new Chart(ctx, {
+    dashboardChart = new Chart(ctx, {
       type: 'bar',
       data: {
         labels: items.map((r) =>
@@ -311,6 +485,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       await Api.login(username, password)
       loginForm.reset()
+      activeSection = 'dashboard'
       showAppView()
     } catch (err) {
       loginError.textContent = err.message

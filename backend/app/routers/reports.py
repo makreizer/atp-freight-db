@@ -44,9 +44,18 @@ from app.services.reports import (
 
 router = APIRouter(prefix="/api/reports", tags=["Аналитика и отчёты"])
 
-ALL_REPORT_ROLES = ("admin", "dispatcher", "mechanic")
-CLIENT_REPORT_ROLES = ("admin", "dispatcher")
+SHARED_REPORT_ROLES = ("admin", "dispatcher", "mechanic")
+COMMERCIAL_REPORT_ROLES = ("admin", "dispatcher")
+TECHNICAL_REPORT_ROLES = ("admin", "mechanic")
 ADMIN_ROLES = ("admin",)
+
+REPORT_ALLOWED_ROLES: dict[str, tuple[str, ...]] = {
+    "client-revenue": COMMERCIAL_REPORT_ROLES,
+    "driver-performance": COMMERCIAL_REPORT_ROLES,
+    "fuel-analysis": TECHNICAL_REPORT_ROLES,
+    "fleet-utilization": SHARED_REPORT_ROLES,
+    "maintenance-control": SHARED_REPORT_ROLES,
+}
 
 ReportT = TypeVar("ReportT", bound=BaseModel)
 ReportSlug = Literal[
@@ -92,7 +101,7 @@ def client_revenue_report(
     date_to: Optional[date] = None,
     limit: int = Query(default=50, ge=1, le=500),
     refresh: bool = Query(default=False, description="Игнорировать кэш Redis"),
-    _: User = Depends(require_roles(*CLIENT_REPORT_ROLES)),
+    _: User = Depends(require_roles(*COMMERCIAL_REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> ClientRevenueReport:
     validate_date_range(date_from, date_to)
@@ -110,7 +119,7 @@ def fleet_utilization_report(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     refresh: bool = Query(default=False, description="Игнорировать кэш Redis"),
-    _: User = Depends(require_roles(*ALL_REPORT_ROLES)),
+    _: User = Depends(require_roles(*SHARED_REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> FleetUtilizationReport:
     validate_date_range(date_from, date_to)
@@ -128,7 +137,7 @@ def fuel_analysis_report(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     refresh: bool = Query(default=False, description="Игнорировать кэш Redis"),
-    _: User = Depends(require_roles(*ALL_REPORT_ROLES)),
+    _: User = Depends(require_roles(*TECHNICAL_REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> FuelAnalysisReport:
     validate_date_range(date_from, date_to)
@@ -147,7 +156,7 @@ def maintenance_control_report(
     date_to: Optional[date] = None,
     status_filter: Optional[MaintenanceStatus] = Query(default=None, alias="status"),
     refresh: bool = Query(default=False, description="Игнорировать кэш Redis"),
-    _: User = Depends(require_roles(*ALL_REPORT_ROLES)),
+    _: User = Depends(require_roles(*SHARED_REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> MaintenanceControlReport:
     validate_date_range(date_from, date_to)
@@ -172,7 +181,7 @@ def driver_performance_report(
     date_to: Optional[date] = None,
     limit: int = Query(default=50, ge=1, le=500),
     refresh: bool = Query(default=False, description="Игнорировать кэш Redis"),
-    _: User = Depends(require_roles(*ALL_REPORT_ROLES)),
+    _: User = Depends(require_roles(*COMMERCIAL_REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> DriverPerformanceReport:
     validate_date_range(date_from, date_to)
@@ -194,14 +203,15 @@ def export_report(
     limit: int = Query(default=50, ge=1, le=500),
     status_filter: Optional[MaintenanceStatus] = Query(default=None, alias="status"),
     refresh: bool = Query(default=False, description="Игнорировать кэш Redis"),
-    current_user: User = Depends(require_roles(*ALL_REPORT_ROLES)),
+    current_user: User = Depends(require_roles(*SHARED_REPORT_ROLES)),
     db: Session = Depends(get_db),
 ) -> Response:
     validate_date_range(date_from, date_to)
-    if report_type == "client-revenue" and current_user.role not in CLIENT_REPORT_ROLES:
+    allowed_roles = REPORT_ALLOWED_ROLES.get(report_type, ADMIN_ROLES)
+    if current_user.role not in allowed_roles:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Недостаточно прав для выгрузки отчёта по клиентам",
+            detail="Недостаточно прав для выгрузки выбранного отчёта",
         )
 
     if report_type == "client-revenue":
