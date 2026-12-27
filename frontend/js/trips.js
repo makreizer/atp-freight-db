@@ -2,7 +2,9 @@ window.Pages = window.Pages || {}
 
 window.Pages.trips = async function renderTripsPage() {
   const content = document.getElementById('page-content')
-  const canEdit = ['admin', 'dispatcher'].includes(Api.getUser()?.role)
+  const role = Api.getUser()?.role
+  const canEdit = ['admin', 'dispatcher'].includes(role)
+  const canFuel = ['admin', 'mechanic'].includes(role)
 
   const STATUS_META = {
     new: { label: 'Новая', badge: 'text-bg-primary' },
@@ -17,6 +19,13 @@ window.Pages.trips = async function renderTripsPage() {
     label: m.label,
   }))
 
+  const MAINT_TAG = {
+    ok: '',
+    soon: ' [Скоро ТО]',
+    overdue: ' [ТО ПРОСРОЧЕНО!]',
+    no_records: ' [Нет ТО]',
+  }
+
   const state = {
     tab: 'requests',
     refs: {
@@ -28,6 +37,7 @@ window.Pages.trips = async function renderTripsPage() {
     },
     maps: {
       vehicles: new Map(),
+      vehiclesObj: new Map(),
       drivers: new Map(),
       routes: new Map(),
       tariffs: new Map(),
@@ -38,6 +48,7 @@ window.Pages.trips = async function renderTripsPage() {
     tReqId: '',
     tVehicleId: '',
     tDriverId: '',
+    tOnlyActive: false,
     tPage: 1,
     wbQuery: '',
     wbTripId: '',
@@ -90,6 +101,7 @@ window.Pages.trips = async function renderTripsPage() {
     state.refs.routes = routesRes.items || []
     state.refs.tariffs = tariffsRes.items || []
 
+    state.maps.vehiclesObj = new Map(state.refs.vehicles.map((v) => [v.id, v]))
     state.maps.vehicles = new Map(
       state.refs.vehicles.map((v) => [
         v.id,
@@ -104,6 +116,458 @@ window.Pages.trips = async function renderTripsPage() {
   function statusBadge(status) {
     const m = STATUS_META[status] || { label: status, badge: 'text-bg-light' }
     return `<span class="badge ${m.badge}">${UI.escape(m.label)}</span>`
+  }
+
+  function getModalHandles(sizeClass = 'modal-lg') {
+    const modalEl = document.getElementById('app-modal')
+    modalEl.querySelector('.modal-dialog').className = `modal-dialog modal-dialog-centered ${sizeClass}`
+    return {
+      modalEl,
+      contentEl: modalEl.querySelector('.modal-content'),
+      modal: bootstrap.Modal.getOrCreateInstance(modalEl),
+    }
+  }
+
+  // =========================================================================
+  // МАСТЕР 1: АВТОМАТИЧЕСКАЯ ОТПРАВКА ЗАЯВКИ В РЕЙС + ВЫПИСКА ПУТЕВОГО ЛИСТА
+  // =========================================================================
+  async function openDispatchWizard(requestId) {
+    const { contentEl, modal } = getModalHandles('modal-lg')
+    contentEl.innerHTML = `<div class="modal-body py-5">${UI.loadingHtml('Подбор свободного транспорта и водителей...')}</div>`
+    modal.show()
+
+    try {
+      const opts = await Api.request(`/api/trips/dispatch-options/${requestId}`)
+      const freeVehicles = opts.vehicles.filter((v) => v.available)
+      const busyVehicles = opts.vehicles.filter((v) => !v.available)
+      const freeDrivers = opts.drivers.filter((d) => d.available)
+      const busyDrivers = opts.drivers.filter((d) => !d.available)
+
+      const firstVeh = freeVehicles[0] || null
+      const routesById = new Map(opts.routes.map((r) => [String(r.id), r]))
+      const tariffsById = new Map(opts.tariffs.map((t) => [String(t.id), t]))
+      const vehiclesById = new Map(opts.vehicles.map((v) => [String(v.id), v]))
+
+      contentEl.innerHTML = `
+        <form id="dispatch-wizard-form">
+          <div class="modal-header">
+            <div>
+              <h5 class="modal-title fw-bold">Отправка заявки #${opts.request_id} в рейс</h5>
+              <div class="small text-secondary">Автоматически создаст рейс, переведёт заявку в «В пути» и выпишет ${UI.escape(opts.next_waybill_number)}</div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <div class="alert alert-light border d-flex flex-wrap gap-3 py-2 px-3 small mb-3">
+              <div>Клиент: <strong>${UI.escape(opts.client_name)}</strong></div>
+              <div>Вес груза: <strong>${UI.formatNumber(opts.total_weight_kg)} кг</strong></div>
+              <div>Требуется ВУ: <span class="badge text-bg-dark">${UI.escape(opts.required_category)}</span></div>
+              <div>Свободных ТС: <strong>${freeVehicles.length}</strong> · Водителей: <strong>${freeDrivers.length}</strong></div>
+            </div>
+
+            <div id="dw-err" class="alert alert-danger py-2 small d-none"></div>
+
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label class="form-label small fw-semibold">Транспортное средство *</label>
+                <select class="form-select" id="dw-vehicle" required>
+                  ${
+                    freeVehicles.length === 0
+                      ? '<option value="">Нет свободных подходящих ТС</option>'
+                      : `<optgroup label="Доступны и подходят по весу (${freeVehicles.length})">
+                           ${freeVehicles
+                             .map(
+                               (v) =>
+                                 `<option value="${v.id}">${UI.escape(v.plate_number)} · ${UI.escape(v.model_name)} (${UI.formatNumber(v.capacity_kg)} кг, ${UI.formatNumber(v.mileage)} км)${MAINT_TAG[v.maintenance_status] || ''}</option>`
+                             )
+                             .join('')}
+                         </optgroup>`
+                  }
+                  ${
+                    busyVehicles.length > 0
+                      ? `<optgroup label="Недоступны (${busyVehicles.length})">
+                           ${busyVehicles
+                             .map(
+                               (v) =>
+                                 `<option value="${v.id}" disabled>${UI.escape(v.plate_number)} (${UI.escape(v.model_name)}) — ${UI.escape(v.unavailable_reason)}</option>`
+                             )
+                             .join('')}
+                         </optgroup>`
+                      : ''
+                  }
+                </select>
+                <div id="dw-veh-hint" class="form-text"></div>
+              </div>
+
+              <div class="col-md-6">
+                <label class="form-label small fw-semibold">Водитель *</label>
+                <select class="form-select" id="dw-driver" required>
+                  ${
+                    freeDrivers.length === 0
+                      ? '<option value="">Нет свободных водителей с нужной категорией</option>'
+                      : `<optgroup label="Свободны с категорией ${UI.escape(opts.required_category)} (${freeDrivers.length})">
+                           ${freeDrivers
+                             .map(
+                               (d) =>
+                                 `<option value="${d.id}">${UI.escape(d.full_name)} (стаж ${d.experience_years} л., ${d.categories.join('/')})</option>`
+                             )
+                             .join('')}
+                         </optgroup>`
+                  }
+                  ${
+                    busyDrivers.length > 0
+                      ? `<optgroup label="Недоступны (${busyDrivers.length})">
+                           ${busyDrivers
+                             .map(
+                               (d) =>
+                                 `<option value="${d.id}" disabled>${UI.escape(d.full_name)} — ${UI.escape(d.unavailable_reason)}</option>`
+                             )
+                             .join('')}
+                         </optgroup>`
+                      : ''
+                  }
+                </select>
+              </div>
+
+              <div class="col-md-6">
+                <label class="form-label small fw-semibold">Маршрут *</label>
+                <select class="form-select" id="dw-route" required>
+                  ${opts.routes
+                    .map(
+                      (r) =>
+                        `<option value="${r.id}">${UI.escape(r.name)} (${UI.formatNumber(r.total_distance_km)} км)</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+
+              <div class="col-md-6">
+                <label class="form-label small fw-semibold">Тариф *</label>
+                <select class="form-select" id="dw-tariff" required>
+                  ${opts.tariffs
+                    .map(
+                      (t) =>
+                        `<option value="${t.id}" ${t.id === opts.recommended_tariff_id ? 'selected' : ''}>${UI.escape(t.name)} (${UI.formatNumber(t.price_per_km)} ₽/км + ${UI.formatNumber(t.price_per_kg)} ₽/кг)</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+
+              <div class="col-md-6">
+                <label class="form-label small fw-semibold">Время выезда</label>
+                <input type="datetime-local" class="form-control" id="dw-dep" value="${UI.nowDateTimeInput()}" required />
+              </div>
+
+              <div class="col-md-6">
+                <label class="form-label small fw-semibold">Топливо в баке при выезде (л)</label>
+                <input type="number" step="0.01" min="0" class="form-control" id="dw-fuel" value="${firstVeh ? firstVeh.last_fuel_liters : 0}" required />
+                <div class="form-text">Подтянуто автоматически из последнего закрытого ПЛ машины</div>
+              </div>
+            </div>
+
+            <div class="mt-3 p-3 rounded bg-light border d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="small text-secondary" id="dw-formula">—</div>
+              <div class="fs-5 fw-bold text-primary" id="dw-cost">—</div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+            <button type="submit" id="dw-submit" class="btn btn-success" ${freeVehicles.length === 0 || freeDrivers.length === 0 ? 'disabled' : ''}>
+              <i class="bi bi-send-check me-1"></i>Выпустить в рейс и оформить ПЛ
+            </button>
+          </div>
+        </form>
+      `
+
+      const vehSel = document.getElementById('dw-vehicle')
+      const routeSel = document.getElementById('dw-route')
+      const tariffSel = document.getElementById('dw-tariff')
+      const fuelInput = document.getElementById('dw-fuel')
+      const vehHint = document.getElementById('dw-veh-hint')
+
+      function updateVehicleInfo() {
+        const v = vehiclesById.get(vehSel.value)
+        if (!v) return
+        fuelInput.value = v.last_fuel_liters
+        const warn =
+          v.maintenance_status === 'overdue'
+            ? '<span class="text-danger fw-semibold">Внимание: у машины просрочено ТО!</span> '
+            : v.maintenance_status === 'soon'
+              ? '<span class="text-warning-emphasis">Скоро плановое ТО.</span> '
+              : ''
+        vehHint.innerHTML = `${warn}Одометр выезда в ПЛ: <strong>${UI.formatNumber(v.mileage)} км</strong>`
+      }
+
+      function updateCostPreview() {
+        const r = routesById.get(routeSel.value)
+        const t = tariffsById.get(tariffSel.value)
+        if (!r || !t) return
+        const dist = Number(r.total_distance_km)
+        const w = Number(opts.total_weight_kg)
+        const total = dist * Number(t.price_per_km) + w * Number(t.price_per_kg)
+        document.getElementById('dw-formula').textContent =
+          `${UI.formatNumber(dist)} км × ${UI.formatNumber(t.price_per_km)} ₽ + ${UI.formatNumber(w)} кг × ${UI.formatNumber(t.price_per_kg)} ₽`
+        document.getElementById('dw-cost').textContent = UI.formatMoney(total)
+      }
+
+      vehSel.addEventListener('change', updateVehicleInfo)
+      routeSel.addEventListener('change', updateCostPreview)
+      tariffSel.addEventListener('change', updateCostPreview)
+      updateVehicleInfo()
+      updateCostPreview()
+
+      document.getElementById('dispatch-wizard-form').addEventListener('submit', async (e) => {
+        e.preventDefault()
+        const errBox = document.getElementById('dw-err')
+        const submitBtn = document.getElementById('dw-submit')
+        errBox.classList.add('d-none')
+        submitBtn.disabled = true
+        try {
+          const res = await Api.request('/api/trips/dispatch', {
+            method: 'POST',
+            body: JSON.stringify({
+              request_id: opts.request_id,
+              vehicle_id: Number(vehSel.value),
+              driver_id: Number(document.getElementById('dw-driver').value),
+              route_id: Number(routeSel.value),
+              tariff_id: Number(tariffSel.value),
+              departure_time: document.getElementById('dw-dep').value,
+              fuel_start_liters: Number(fuelInput.value),
+            }),
+          })
+          modal.hide()
+          UI.toast(
+            `Рейс #${res.trip.id} выпущен! Автоматически оформлен ${res.waybill.waybill_number}`,
+            'success'
+          )
+          await loadRefs()
+          loadRequestsTable()
+        } catch (err) {
+          errBox.textContent = err.message
+          errBox.classList.remove('d-none')
+          submitBtn.disabled = false
+        }
+      })
+    } catch (err) {
+      contentEl.innerHTML = `
+        <div class="modal-header">
+          <h5 class="modal-title">Ошибка</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">${UI.errorHtml(err.message)}</div>
+      `
+    }
+  }
+
+  // =========================================================================
+  // МАСТЕР 2: ЗАВЕРШЕНИЕ РЕЙСА В 1 КЛИК (ПЛ + ПРОБЕГ ТС + СТАТУС ЗАЯВКИ)
+  // =========================================================================
+  async function openCompleteTripWizard(tripId) {
+    const { contentEl, modal } = getModalHandles('modal-lg')
+    contentEl.innerHTML = `<div class="modal-body py-5">${UI.loadingHtml('Расчёт пробега и топливного баланса...')}</div>`
+    modal.show()
+
+    try {
+      const p = await Api.request(`/api/trips/${tripId}/close-preview`)
+
+      contentEl.innerHTML = `
+        <form id="complete-trip-form">
+          <div class="modal-header">
+            <div>
+              <h5 class="modal-title fw-bold">Завершение рейса #${p.trip_id} (${UI.escape(p.plate_number)})</h5>
+              <div class="small text-secondary">Закроет ${UI.escape(p.waybill_number || 'путевой лист')}, обновит пробег ТС и переведёт заявку #${p.request_id} в «Завершена»</div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body">
+            <div class="alert alert-light border d-flex flex-wrap gap-3 py-2 px-3 small mb-3">
+              <div>Маршрут: <strong>${UI.escape(p.route_name)}</strong> (${UI.formatNumber(p.route_distance_km)} км)</div>
+              <div>Одометр выезда: <strong>${UI.formatNumber(p.odometer_start)} км</strong></div>
+              <div>Топливо выезд: <strong>${UI.formatNumber(p.fuel_start_liters)} л</strong></div>
+              <div>Заправлено в рейсе: <strong class="text-primary">+${UI.formatNumber(p.refueled_liters)} л</strong></div>
+            </div>
+
+            <div id="ct-err" class="alert alert-danger py-2 small d-none"></div>
+
+            <div class="row g-3">
+              <div class="col-md-4">
+                <label class="form-label small fw-semibold">Время прибытия *</label>
+                <input type="datetime-local" class="form-control" id="ct-arr" value="${UI.nowDateTimeInput()}" required />
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-semibold">Одометр при возврате (км) *</label>
+                <input type="number" class="form-control" id="ct-odo" min="${p.odometer_start}" value="${p.suggested_odometer_end}" required />
+                <div class="form-text">Рекомендовано: ${UI.formatNumber(p.suggested_odometer_end)} км</div>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-semibold">Остаток топлива в баке (л) *</label>
+                <input type="number" step="0.01" min="0" class="form-control" id="ct-fuel" value="${p.suggested_fuel_end_liters}" required />
+                <div class="form-text">По норме (${UI.formatNumber(p.base_fuel_consumption)} л/100): ~${UI.formatNumber(p.suggested_fuel_end_liters)} л</div>
+              </div>
+            </div>
+
+            <div class="mt-3 p-3 rounded bg-light border d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+              <div id="ct-calc-dist">Пробег за рейс: —</div>
+              <div id="ct-calc-fuel">Фактический расход: —</div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+            <button type="submit" id="ct-submit" class="btn btn-success">
+              <i class="bi bi-check2-circle me-1"></i>Закрыть рейс и путевой лист
+            </button>
+          </div>
+        </form>
+      `
+
+      const odoInput = document.getElementById('ct-odo')
+      const fuelInput = document.getElementById('ct-fuel')
+
+      function recalc() {
+        const dist = Number(odoInput.value) - Number(p.odometer_start)
+        const burned = Number(p.fuel_start_liters) + Number(p.refueled_liters) - Number(fuelInput.value)
+        const rate = dist > 0 && burned >= 0 ? (burned / dist) * 100 : null
+        document.getElementById('ct-calc-dist').innerHTML = `Пробег за рейс: <strong>${UI.formatNumber(Math.max(0, dist))} км</strong>`
+        document.getElementById('ct-calc-fuel').innerHTML =
+          `Израсходовано: <strong>${UI.formatNumber(burned)} л</strong>${
+            rate !== null ? ` (<strong>${UI.formatNumber(rate)} л/100 км</strong> при норме ${UI.formatNumber(p.base_fuel_consumption)})` : ''
+          }`
+      }
+
+      odoInput.addEventListener('input', recalc)
+      fuelInput.addEventListener('input', recalc)
+      recalc()
+
+      document.getElementById('complete-trip-form').addEventListener('submit', async (e) => {
+        e.preventDefault()
+        const errBox = document.getElementById('ct-err')
+        const submitBtn = document.getElementById('ct-submit')
+        errBox.classList.add('d-none')
+        submitBtn.disabled = true
+        try {
+          const res = await Api.request(`/api/trips/${tripId}/complete`, {
+            method: 'POST',
+            body: JSON.stringify({
+              odometer_end: Number(odoInput.value),
+              fuel_end_liters: Number(fuelInput.value),
+              arrival_time: document.getElementById('ct-arr').value,
+            }),
+          })
+          modal.hide()
+          UI.toast(
+            `Рейс #${tripId} завершён! Пробег ТС обновлён до ${UI.formatNumber(res.vehicle_mileage)} км`,
+            'success'
+          )
+          await loadRefs()
+          loadTripsTable()
+        } catch (err) {
+          errBox.textContent = err.message
+          errBox.classList.remove('d-none')
+          submitBtn.disabled = false
+        }
+      })
+    } catch (err) {
+      contentEl.innerHTML = `
+        <div class="modal-header">
+          <h5 class="modal-title">Ошибка</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">${UI.errorHtml(err.message)}</div>
+      `
+    }
+  }
+
+  // =========================================================================
+  // БЫСТРАЯ ЗАПРАВКА ПРЯМО ИЗ АКТИВНОГО РЕЙСА (без поиска ID машины/рейса)
+  // =========================================================================
+  function openQuickFuelModal(trip) {
+    const veh = state.maps.vehiclesObj.get(trip.vehicle_id)
+    const vehLabel = state.maps.vehicles.get(trip.vehicle_id) || `ТС #${trip.vehicle_id}`
+    const routeLabel = state.maps.routes.get(trip.route_id) || `Маршрут #${trip.route_id}`
+    const { contentEl, modal } = getModalHandles('')
+
+    contentEl.innerHTML = `
+      <form id="qf-form">
+        <div class="modal-header">
+          <div>
+            <h5 class="modal-title fw-bold">Заправка в рейсе #${trip.id}</h5>
+            <div class="small text-secondary">${UI.escape(vehLabel)} · ${UI.escape(routeLabel)}</div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div id="qf-err" class="alert alert-danger py-2 small d-none"></div>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Дата и время *</label>
+              <input type="datetime-local" class="form-control" id="qf-date" value="${UI.nowDateTimeInput()}" required />
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Одометр на АЗС (км) *</label>
+              <input type="number" class="form-control" id="qf-odo" min="${veh ? veh.mileage : 0}" value="${veh ? veh.mileage : 0}" required />
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Объём (л) *</label>
+              <input type="number" step="0.01" min="0.01" class="form-control" id="qf-liters" placeholder="350" required />
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Цена за литр (₽)</label>
+              <input type="number" step="0.01" min="1" class="form-control" id="qf-price" value="66.50" />
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Итого сумма (₽) *</label>
+              <input type="number" step="0.01" min="0" class="form-control" id="qf-sum" required />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+          <button type="submit" id="qf-submit" class="btn btn-primary">
+            <i class="bi bi-fuel-pump me-1"></i>Сохранить заправку
+          </button>
+        </div>
+      </form>
+    `
+    modal.show()
+
+    const litersEl = document.getElementById('qf-liters')
+    const priceEl = document.getElementById('qf-price')
+    const sumEl = document.getElementById('qf-sum')
+
+    function syncSum() {
+      const l = Number(litersEl.value)
+      const p = Number(priceEl.value)
+      if (l > 0 && p > 0) sumEl.value = (l * p).toFixed(2)
+    }
+    litersEl.addEventListener('input', syncSum)
+    priceEl.addEventListener('input', syncSum)
+
+    document.getElementById('qf-form').addEventListener('submit', async (e) => {
+      e.preventDefault()
+      const errBox = document.getElementById('qf-err')
+      const submitBtn = document.getElementById('qf-submit')
+      errBox.classList.add('d-none')
+      submitBtn.disabled = true
+      try {
+        await Api.request('/api/fleet/fuelings', {
+          method: 'POST',
+          body: JSON.stringify({
+            vehicle_id: trip.vehicle_id,
+            trip_id: trip.id,
+            fueling_date: document.getElementById('qf-date').value,
+            odometer_km: Number(document.getElementById('qf-odo').value),
+            volume_liters: Number(litersEl.value),
+            total_sum: Number(sumEl.value),
+          }),
+        })
+        modal.hide()
+        UI.toast(`Заправка для рейса #${trip.id} (${vehLabel}) сохранена`)
+      } catch (err) {
+        errBox.textContent = err.message
+        errBox.classList.remove('d-none')
+        submitBtn.disabled = false
+      }
+    })
   }
 
   // --- Вкладка 1: Заявки и грузы ---
@@ -186,14 +650,16 @@ window.Pages.trips = async function renderTripsPage() {
             },
             {
               name: 'cargo_desc',
-              label: 'Груз: описание (необязательно, можно добавить позже)',
+              label: 'Груз: описание',
               type: 'text',
-              placeholder: 'Стройматериалы, 12 паллет',
+              required: true,
+              placeholder: 'Стройматериалы на поддонах',
             },
             {
               name: 'cargo_weight',
               label: 'Вес груза (кг)',
               type: 'number',
+              required: true,
               min: 0.01,
               step: '0.01',
               col: 'col-md-6',
@@ -202,23 +668,16 @@ window.Pages.trips = async function renderTripsPage() {
               name: 'cargo_volume',
               label: 'Объём груза (м³)',
               type: 'number',
+              required: true,
               min: 0.01,
               step: '0.01',
               col: 'col-md-6',
             },
           ],
           onSubmit: async (raw) => {
-            const cargos = []
-            if (raw.cargo_desc) {
-              if (!raw.cargo_weight || !raw.cargo_volume) {
-                throw new Error('Для груза укажите вес (кг) и объём (м³)')
-              }
-              cargos.push({
-                description: raw.cargo_desc,
-                weight_kg: raw.cargo_weight,
-                volume_m3: raw.cargo_volume,
-              })
-            }
+            const cargos = raw.cargo_desc
+              ? [{ description: raw.cargo_desc, weight_kg: raw.cargo_weight, volume_m3: raw.cargo_volume }]
+              : []
             await Api.request('/api/requests', {
               method: 'POST',
               body: JSON.stringify({
@@ -228,7 +687,7 @@ window.Pages.trips = async function renderTripsPage() {
                 cargos,
               }),
             })
-            UI.toast('Заявка создана')
+            UI.toast('Заявка создана — теперь можно отправить её в рейс одной кнопкой')
             loadRequestsTable()
           },
         })
@@ -272,6 +731,7 @@ window.Pages.trips = async function renderTripsPage() {
             <tbody>
               ${items
                 .map((r) => {
+                  const canDispatch = canEdit && ['new', 'confirmed'].includes(r.status)
                   const cargoHtml = (r.cargos || [])
                     .map(
                       (g) => `
@@ -300,6 +760,13 @@ window.Pages.trips = async function renderTripsPage() {
                       ${
                         canEdit
                           ? `<td class="text-end text-nowrap">
+                               ${
+                                 canDispatch
+                                   ? `<button class="btn btn-success btn-sm me-1" data-dispatch="${r.id}" title="Подобрать ТС, водителя и выписать ПЛ автоматически">
+                                        <i class="bi bi-send-check me-1"></i>В рейс
+                                      </button>`
+                                   : ''
+                               }
                                <button class="btn btn-outline-primary btn-sm me-1" data-add-cargo="${r.id}" title="Добавить груз">
                                  <i class="bi bi-box-seam"></i>
                                </button>
@@ -334,6 +801,10 @@ window.Pages.trips = async function renderTripsPage() {
       )
 
       if (canEdit) {
+        wrap.querySelectorAll('[data-dispatch]').forEach((btn) => {
+          btn.addEventListener('click', () => openDispatchWizard(Number(btn.dataset.dispatch)))
+        })
+
         wrap.querySelectorAll('[data-add-cargo]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const reqId = Number(btn.dataset.addCargo)
@@ -505,15 +976,6 @@ window.Pages.trips = async function renderTripsPage() {
       <div class="panel-card">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
           <form id="t-filter-form" class="d-flex flex-wrap align-items-center gap-2">
-            <input
-              type="number"
-              class="form-control form-control-sm"
-              style="width: 120px"
-              id="t-filter-req"
-              min="1"
-              placeholder="ID заявки"
-              value="${UI.escape(state.tReqId)}"
-            />
             <select class="form-select form-select-sm" style="width: 210px" id="t-filter-vehicle">
               <option value="">Все ТС</option>
               ${state.refs.vehicles
@@ -532,17 +994,14 @@ window.Pages.trips = async function renderTripsPage() {
                 )
                 .join('')}
             </select>
+            <div class="form-check form-check-inline mb-0 ms-1">
+              <input class="form-check-input" type="checkbox" id="t-only-active" ${state.tOnlyActive ? 'checked' : ''} />
+              <label class="form-check-label small" for="t-only-active">Только в пути</label>
+            </div>
             <button type="submit" class="btn btn-outline-primary btn-sm">
               <i class="bi bi-search me-1"></i>Найти
             </button>
           </form>
-          ${
-            canEdit
-              ? `<button id="btn-add-trip" class="btn btn-primary btn-sm">
-                   <i class="bi bi-plus-lg me-1"></i>Назначить рейс
-                 </button>`
-              : ''
-          }
         </div>
         <div id="t-table-wrap">${UI.loadingHtml()}</div>
       </div>
@@ -550,31 +1009,18 @@ window.Pages.trips = async function renderTripsPage() {
 
     document.getElementById('t-filter-form').addEventListener('submit', (e) => {
       e.preventDefault()
-      state.tReqId = document.getElementById('t-filter-req').value.trim()
       state.tVehicleId = document.getElementById('t-filter-vehicle').value
       state.tDriverId = document.getElementById('t-filter-driver').value
+      state.tOnlyActive = document.getElementById('t-only-active').checked
       state.tPage = 1
       loadTripsTable()
     })
 
-    if (canEdit) {
-      document.getElementById('btn-add-trip').addEventListener('click', () => {
-        UI.openFormModal({
-          title: 'Создать рейс',
-          size: 'modal-lg',
-          fields: tripFields(false),
-          submitLabel: 'Создать',
-          onSubmit: async (payload) => {
-            await Api.request('/api/trips', {
-              method: 'POST',
-              body: JSON.stringify(payload),
-            })
-            UI.toast('Рейс создан')
-            loadTripsTable()
-          },
-        })
-      })
-    }
+    document.getElementById('t-only-active').addEventListener('change', () => {
+      state.tOnlyActive = document.getElementById('t-only-active').checked
+      state.tPage = 1
+      loadTripsTable()
+    })
 
     loadTripsTable()
   }
@@ -584,9 +1030,9 @@ window.Pages.trips = async function renderTripsPage() {
     wrap.innerHTML = UI.loadingHtml()
     try {
       const qs = UI.buildQuery({
-        request_id: state.tReqId,
         vehicle_id: state.tVehicleId,
         driver_id: state.tDriverId,
+        only_active: state.tOnlyActive ? 'true' : '',
         page: state.tPage,
         page_size: state.pageSize,
       })
@@ -610,7 +1056,7 @@ window.Pages.trips = async function renderTripsPage() {
                 <th>Маршрут / Тариф</th>
                 <th>Отправление → Прибытие</th>
                 <th class="text-end">Стоимость</th>
-                ${canEdit ? '<th class="text-end">Действия</th>' : ''}
+                ${canEdit || canFuel ? '<th class="text-end">Действия</th>' : ''}
               </tr>
             </thead>
             <tbody>
@@ -637,14 +1083,32 @@ window.Pages.trips = async function renderTripsPage() {
                       </td>
                       <td class="text-end text-nowrap">${costHtml}</td>
                       ${
-                        canEdit
+                        canEdit || canFuel
                           ? `<td class="text-end text-nowrap">
-                               <button class="btn btn-outline-secondary btn-sm me-1" data-edit="${t.id}" title="Редактировать">
-                                 <i class="bi bi-pencil"></i>
-                               </button>
-                               <button class="btn btn-outline-danger btn-sm" data-del="${t.id}" title="Удалить">
-                                 <i class="bi bi-trash"></i>
-                               </button>
+                               ${
+                                 isInProgress && canFuel
+                                   ? `<button class="btn btn-outline-info btn-sm me-1" data-quick-fuel="${t.id}" title="Заправить машину в этом рейсе">
+                                        <i class="bi bi-fuel-pump me-1"></i>Заправка
+                                      </button>`
+                                   : ''
+                               }
+                               ${
+                                 isInProgress && canEdit
+                                   ? `<button class="btn btn-success btn-sm me-1" data-complete-trip="${t.id}" title="Закрыть рейс, ПЛ, пробег и заявку в 1 клик">
+                                        <i class="bi bi-check2-circle me-1"></i>Завершить
+                                      </button>`
+                                   : ''
+                               }
+                               ${
+                                 canEdit
+                                   ? `<button class="btn btn-outline-secondary btn-sm me-1" data-edit="${t.id}" title="Редактировать">
+                                        <i class="bi bi-pencil"></i>
+                                      </button>
+                                      <button class="btn btn-outline-danger btn-sm" data-del="${t.id}" title="Удалить">
+                                        <i class="bi bi-trash"></i>
+                                      </button>`
+                                   : ''
+                               }
                              </td>`
                           : ''
                       }
@@ -668,6 +1132,17 @@ window.Pages.trips = async function renderTripsPage() {
           },
         })
       )
+
+      wrap.querySelectorAll('[data-complete-trip]').forEach((btn) => {
+        btn.addEventListener('click', () => openCompleteTripWizard(Number(btn.dataset.completeTrip)))
+      })
+
+      wrap.querySelectorAll('[data-quick-fuel]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = items.find((x) => x.id === Number(btn.dataset.quickFuel))
+          if (item) openQuickFuelModal(item)
+        })
+      })
 
       if (canEdit) {
         wrap.querySelectorAll('[data-edit]').forEach((btn) => {
@@ -802,13 +1277,6 @@ window.Pages.trips = async function renderTripsPage() {
               <i class="bi bi-search me-1"></i>Найти
             </button>
           </form>
-          ${
-            canEdit
-              ? `<button id="btn-add-waybill" class="btn btn-primary btn-sm">
-                   <i class="bi bi-plus-lg me-1"></i>Выписать путевой лист
-                 </button>`
-              : ''
-          }
         </div>
         <div id="wb-table-wrap">${UI.loadingHtml()}</div>
       </div>
@@ -821,25 +1289,6 @@ window.Pages.trips = async function renderTripsPage() {
       state.wbPage = 1
       loadWaybillsTable()
     })
-
-    if (canEdit) {
-      document.getElementById('btn-add-waybill').addEventListener('click', () => {
-        UI.openFormModal({
-          title: 'Выписать путевой лист',
-          size: 'modal-lg',
-          fields: waybillFields(false),
-          submitLabel: 'Создать',
-          onSubmit: async (payload) => {
-            await Api.request('/api/waybills', {
-              method: 'POST',
-              body: JSON.stringify(payload),
-            })
-            UI.toast('Путевой лист создан')
-            loadWaybillsTable()
-          },
-        })
-      })
-    }
 
     loadWaybillsTable()
   }
@@ -879,10 +1328,10 @@ window.Pages.trips = async function renderTripsPage() {
             <tbody>
               ${items
                 .map((w) => {
-                  const dist =
-                    w.odometer_end !== null && w.odometer_end !== undefined
-                      ? `${UI.formatNumber(w.odometer_end - w.odometer_start)} км`
-                      : '<span class="badge text-bg-warning">Открыт</span>'
+                  const isOpen = w.odometer_end === null || w.odometer_end === undefined
+                  const dist = !isOpen
+                    ? `${UI.formatNumber(w.odometer_end - w.odometer_start)} км`
+                    : '<span class="badge text-bg-warning">Открыт</span>'
                   return `
                     <tr>
                       <td class="font-monospace fw-semibold text-nowrap">${UI.escape(w.waybill_number)}</td>
@@ -898,7 +1347,14 @@ window.Pages.trips = async function renderTripsPage() {
                       ${
                         canEdit
                           ? `<td class="text-end text-nowrap">
-                               <button class="btn btn-outline-secondary btn-sm me-1" data-edit="${w.id}" title="Закрыть / редактировать">
+                               ${
+                                 isOpen
+                                   ? `<button class="btn btn-success btn-sm me-1" data-complete-wb-trip="${w.trip_id}" title="Закрыть рейс и ПЛ">
+                                        <i class="bi bi-check2-circle me-1"></i>Закрыть
+                                      </button>`
+                                   : ''
+                               }
+                               <button class="btn btn-outline-secondary btn-sm me-1" data-edit="${w.id}" title="Редактировать">
                                  <i class="bi bi-pencil"></i>
                                </button>
                                <button class="btn btn-outline-danger btn-sm" data-del="${w.id}" title="Удалить">
@@ -929,6 +1385,10 @@ window.Pages.trips = async function renderTripsPage() {
       )
 
       if (canEdit) {
+        wrap.querySelectorAll('[data-complete-wb-trip]').forEach((btn) => {
+          btn.addEventListener('click', () => openCompleteTripWizard(Number(btn.dataset.completeWbTrip)))
+        })
+
         wrap.querySelectorAll('[data-edit]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const item = items.find((x) => x.id === Number(btn.dataset.edit))

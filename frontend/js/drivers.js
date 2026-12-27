@@ -2,7 +2,7 @@ window.Pages = window.Pages || {}
 
 window.Pages.drivers = async function renderDriversPage() {
   const content = document.getElementById('page-content')
-  const canEdit = ['admin', 'dispatcher'].includes(Api.getUser()?.role)
+  const canEdit = Api.getUser()?.role === 'admin'
 
   const state = {
     tab: 'drivers',
