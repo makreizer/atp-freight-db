@@ -1,3 +1,5 @@
+window.Pages = window.Pages || {}
+
 const ROLE_LABELS = {
   admin: 'Администратор',
   dispatcher: 'Диспетчер',
@@ -68,7 +70,6 @@ function renderSidebar(role) {
   for (let i = 0; i < NAV_ITEMS.length; i++) {
     const item = NAV_ITEMS[i]
     if (item.section) {
-      // Показываем заголовок секции, только если в ней есть доступные пункты
       let hasVisible = false
       for (let j = i + 1; j < NAV_ITEMS.length && !NAV_ITEMS[j].section; j++) {
         if (NAV_ITEMS[j].roles.includes(role)) {
@@ -133,11 +134,16 @@ function navigateTo(sectionId) {
     return
   }
 
+  if (window.Pages && typeof window.Pages[sectionId] === 'function') {
+    window.Pages[sectionId]()
+    return
+  }
+
   document.getElementById('page-content').innerHTML = `
     <div class="panel-card">
       <h3 class="h6 fw-bold mb-2">${escapeHtml(meta ? meta.label : sectionId)}</h3>
       <p class="text-secondary mb-0">
-        Каркас навигации и авторизации работает. Таблицы, формы и действия этого раздела подключим в следующем коммите.
+        Раздел находится в разработке и будет подключён в ближайшем коммите.
       </p>
     </div>
   `
@@ -145,12 +151,7 @@ function navigateTo(sectionId) {
 
 async function renderDashboard(forceRefresh = false) {
   const content = document.getElementById('page-content')
-  content.innerHTML = `
-    <div class="d-flex align-items-center gap-2 text-secondary py-4">
-      <div class="spinner-border spinner-border-sm"></div>
-      <span>Загрузка данных дашборда...</span>
-    </div>
-  `
+  content.innerHTML = UI.loadingHtml('Загрузка данных дашборда...')
 
   try {
     const report = await Api.request(`/api/reports/client-revenue?limit=10&refresh=${forceRefresh}`)
@@ -252,7 +253,7 @@ async function renderDashboard(forceRefresh = false) {
       try {
         await Api.downloadFile('/api/reports/client-revenue/export?format=pdf', 'client_revenue.pdf')
       } catch (err) {
-        alert(err.message)
+        UI.toast(err.message, 'danger')
       }
     })
 
@@ -290,7 +291,7 @@ async function renderDashboard(forceRefresh = false) {
       },
     })
   } catch (err) {
-    content.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.message)}</div>`
+    content.innerHTML = UI.errorHtml(err.message)
   }
 }
 

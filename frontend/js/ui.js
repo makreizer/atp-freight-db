@@ -45,6 +45,29 @@ const UI = {
     })
   },
 
+  todayInput() {
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  },
+
+  nowDateTimeInput() {
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+  },
+
+  buildQuery(params = {}) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([key, val]) => {
+      if (val !== null && val !== undefined && String(val).trim() !== '') {
+        qs.set(key, String(val).trim())
+      }
+    })
+    const str = qs.toString()
+    return str ? `?${str}` : ''
+  },
+
   loadingHtml(text = 'Загрузка данных...') {
     return `
       <div class="d-flex align-items-center gap-2 text-secondary py-4">
@@ -232,27 +255,26 @@ const UI = {
     modal.show()
   },
 
-  renderPagination({ total, limit, offset, onChange }) {
-    const pages = Math.max(1, Math.ceil(total / limit))
-    const current = Math.floor(offset / limit) + 1
+  renderPagination({ total, page, pageSize, onChange }) {
+    const pages = Math.max(1, Math.ceil(total / pageSize))
     const wrap = document.createElement('div')
     wrap.className = 'd-flex flex-wrap align-items-center justify-content-between gap-2 mt-3'
     wrap.innerHTML = `
-      <div class="small text-secondary">Всего записей: <strong>${total}</strong> (стр. ${current} из ${pages})</div>
+      <div class="small text-secondary">Всего записей: <strong>${total}</strong> (стр. ${page} из ${pages})</div>
       <div class="btn-group btn-group-sm">
-        <button class="btn btn-outline-secondary" data-dir="prev" ${current <= 1 ? 'disabled' : ''}>
+        <button class="btn btn-outline-secondary" data-dir="prev" ${page <= 1 ? 'disabled' : ''}>
           <i class="bi bi-chevron-left"></i> Назад
         </button>
-        <button class="btn btn-outline-secondary" data-dir="next" ${current >= pages ? 'disabled' : ''}>
+        <button class="btn btn-outline-secondary" data-dir="next" ${page >= pages ? 'disabled' : ''}>
           Вперёд <i class="bi bi-chevron-right"></i>
         </button>
       </div>
     `
     wrap.querySelector('[data-dir="prev"]').addEventListener('click', () => {
-      if (offset >= limit) onChange(offset - limit)
+      if (page > 1) onChange(page - 1)
     })
     wrap.querySelector('[data-dir="next"]').addEventListener('click', () => {
-      if (offset + limit < total) onChange(offset + limit)
+      if (page < pages) onChange(page + 1)
     })
     return wrap
   },
