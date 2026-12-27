@@ -1,4 +1,4 @@
-window.Pages = window.Pages || {}
+﻿window.Pages = window.Pages || {}
 
 window.Pages.vehicles = async function renderVehiclesPage() {
   const content = document.getElementById('page-content')
@@ -151,7 +151,7 @@ window.Pages.vehicles = async function renderVehiclesPage() {
         Api.request(`/api/fleet/fuelings?vehicle_id=${vehicleId}&page=1&page_size=100`),
         Api.request('/api/drivers?page=1&page_size=100'),
         Api.request('/api/routes?page=1&page_size=100'),
-        Api.request('/api/tariffs?page=1&page_size=100'),
+        ['admin', 'dispatcher'].includes(Api.getUser()?.role) ? Api.request('/api/tariffs?page=1&page_size=100') : Promise.resolve({ items: [] }),
       ])
 
       if (vehicleRes.status !== 'fulfilled') {
@@ -1220,3 +1220,4 @@ window.Pages.vehicles = async function renderVehiclesPage() {
     content.innerHTML = UI.errorHtml(err.message)
   }
 }
+
