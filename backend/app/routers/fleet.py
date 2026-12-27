@@ -6,6 +6,7 @@ from sqlalchemy import asc, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.cache import cache_invalidate_prefix
 from app.database import get_db
 from app.models import Fueling, Maintenance, Trip, User, Vehicle, VehicleModel
 from app.schemas.common import MessageResponse, PaginatedResponse
@@ -106,6 +107,7 @@ def create_vehicle_model(
     model = VehicleModel(**data.model_dump())
     db.add(model)
     commit_or_conflict(db, "Модель ТС с таким названием уже существует")
+    cache_invalidate_prefix("reports")
     db.refresh(model)
     return model
 
@@ -125,6 +127,7 @@ def update_vehicle_model(
         setattr(model, field, value)
 
     commit_or_conflict(db, "Модель ТС с таким названием уже существует")
+    cache_invalidate_prefix("reports")
     db.refresh(model)
     return model
 
@@ -141,6 +144,7 @@ def delete_vehicle_model(
 
     db.delete(model)
     commit_or_conflict(db, "Нельзя удалить модель ТС, пока к ней привязаны автомобили")
+    cache_invalidate_prefix("reports")
     return MessageResponse(detail="Модель ТС удалена")
 
 
@@ -216,6 +220,7 @@ def create_vehicle(
     vehicle = Vehicle(**data.model_dump())
     db.add(vehicle)
     commit_or_conflict(db, "Автомобиль с таким госномером уже существует")
+    cache_invalidate_prefix("reports")
     return get_vehicle(vehicle.id, _, db)
 
 
@@ -238,6 +243,7 @@ def update_vehicle(
         setattr(vehicle, field, value)
 
     commit_or_conflict(db, "Автомобиль с таким госномером уже существует")
+    cache_invalidate_prefix("reports")
     return get_vehicle(vehicle.id, _, db)
 
 
@@ -253,6 +259,7 @@ def delete_vehicle(
 
     db.delete(vehicle)
     commit_or_conflict(db, "Нельзя удалить автомобиль, участвующий в рейсах")
+    cache_invalidate_prefix("reports")
     return MessageResponse(detail="Автомобиль удалён")
 
 
@@ -320,6 +327,7 @@ def create_maintenance(
         vehicle.mileage = data.mileage_at_service
 
     commit_or_conflict(db, "Ошибка сохранения записи о техническом обслуживании")
+    cache_invalidate_prefix("reports")
     db.refresh(record)
     return record
 
@@ -343,6 +351,7 @@ def update_maintenance(
         vehicle.mileage = record.mileage_at_service
 
     commit_or_conflict(db, "Ошибка обновления записи о техническом обслуживании")
+    cache_invalidate_prefix("reports")
     db.refresh(record)
     return record
 
@@ -359,6 +368,7 @@ def delete_maintenance(
 
     db.delete(record)
     db.commit()
+    cache_invalidate_prefix("reports")
     return MessageResponse(detail="Запись о ТО удалена")
 
 
@@ -415,8 +425,15 @@ def create_fueling(
     vehicle = db.get(Vehicle, data.vehicle_id)
     if not vehicle:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Автомобиль не найден")
-    if data.trip_id is not None and not db.get(Trip, data.trip_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рейс не найден")
+    if data.trip_id is not None:
+        trip = db.get(Trip, data.trip_id)
+        if not trip:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рейс не найден")
+        if trip.vehicle_id != data.vehicle_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Выбранный рейс закреплён за другим автомобилем",
+            )
 
     record = Fueling(**data.model_dump())
     db.add(record)
@@ -424,6 +441,7 @@ def create_fueling(
         vehicle.mileage = data.odometer_km
 
     commit_or_conflict(db, "Ошибка сохранения записи о заправке")
+    cache_invalidate_prefix("reports")
     db.refresh(record)
     return record
 
@@ -440,8 +458,15 @@ def update_fueling(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Запись о заправке не найдена")
 
     updates = data.model_dump(exclude_unset=True)
-    if updates.get("trip_id") is not None and not db.get(Trip, updates["trip_id"]):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рейс не найден")
+    if updates.get("trip_id") is not None:
+        trip = db.get(Trip, updates["trip_id"])
+        if not trip:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рейс не найден")
+        if trip.vehicle_id != record.vehicle_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Выбранный рейс закреплён за другим автомобилем",
+            )
 
     for field, value in updates.items():
         setattr(record, field, value)
@@ -451,6 +476,7 @@ def update_fueling(
         vehicle.mileage = record.odometer_km
 
     commit_or_conflict(db, "Ошибка обновления записи о заправке")
+    cache_invalidate_prefix("reports")
     db.refresh(record)
     return record
 
@@ -467,4 +493,5 @@ def delete_fueling(
 
     db.delete(record)
     db.commit()
+    cache_invalidate_prefix("reports")
     return MessageResponse(detail="Запись о заправке удалена")
