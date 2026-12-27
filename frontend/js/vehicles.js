@@ -194,8 +194,12 @@ window.Pages.vehicles = async function renderVehiclesPage() {
         }
       })
 
-      // Сводные KPI по машине
-      const totalRevenue = trips.reduce((s, t) => s + Number(t.total_cost || 0), 0)
+      // Сводные KPI: разделяем фактическую выручку (завершённые рейсы) и план (рейсы в пути)
+      const completedTrips = trips.filter((t) => t.arrival_time !== null && t.arrival_time !== undefined)
+      const activeTrips = trips.filter((t) => t.arrival_time === null || t.arrival_time === undefined)
+      const totalRevenue = completedTrips.reduce((s, t) => s + Number(t.total_cost || 0), 0)
+      const pendingRevenue = activeTrips.reduce((s, t) => s + Number(t.total_cost || 0), 0)
+
       const totalFuelLiters = fuelings.reduce((s, f) => s + Number(f.volume_liters || 0), 0)
       const totalFuelCost = fuelings.reduce((s, f) => s + Number(f.total_sum || 0), 0)
       const totalMaintCost = maintenance.reduce((s, m) => s + Number(m.cost || 0), 0)
@@ -320,10 +324,15 @@ window.Pages.vehicles = async function renderVehiclesPage() {
           </div>
           <div class="col-md-3">
             <div class="kpi-card">
-              <div class="kpi-label">Рейсы и выручка</div>
+              <div class="kpi-label">Выручка (выполненные)</div>
               <div class="kpi-value text-primary">${UI.formatMoney(totalRevenue)}</div>
               <div class="small text-secondary mt-1">
-                Рейсов: <strong>${trips.length}</strong> · Пробег по ПЛ: <strong>${UI.formatNumber(waybillDistTotal)} км</strong>
+                Выполнено: <strong>${completedTrips.length}</strong> · ПЛ: <strong>${UI.formatNumber(waybillDistTotal)} км</strong>
+                ${
+                  activeTrips.length > 0
+                    ? `<div class="text-warning-emphasis">В пути: ${activeTrips.length} (план ${UI.formatMoney(pendingRevenue)})</div>`
+                    : ''
+                }
               </div>
             </div>
           </div>
@@ -458,6 +467,7 @@ window.Pages.vehicles = async function renderVehiclesPage() {
         const wb = waybillMap.get(t.id)
         const route = routesMap.get(t.route_id)
         const driverName = driversMap.get(t.driver_id) || `Водитель #${t.driver_id}`
+        const isInProgress = !t.arrival_time
         const dist = wb && wb.odometer_end !== null ? wb.odometer_end - wb.odometer_start : null
         allEvents.push({
           type: 'trip',
@@ -465,11 +475,15 @@ window.Pages.vehicles = async function renderVehiclesPage() {
           dateText: UI.formatDateTime(t.departure_time),
           odoSort: wb ? (wb.odometer_end ?? wb.odometer_start) : -1,
           odoHtml: wb
-            ? `${UI.formatNumber(wb.odometer_start)} → ${wb.odometer_end !== null ? UI.formatNumber(wb.odometer_end) : '…'} км${dist !== null ? ` <span class="text-secondary">(+${UI.formatNumber(dist)})</span>` : ''}`
+            ? `${UI.formatNumber(wb.odometer_start)} → ${wb.odometer_end !== null ? UI.formatNumber(wb.odometer_end) : 'в пути'} км${dist !== null ? ` <span class="text-secondary">(+${UI.formatNumber(dist)})</span>` : ''}`
             : '<span class="text-secondary">—</span>',
-          badge: '<span class="badge text-bg-primary">Рейс</span>',
+          badge: isInProgress
+            ? '<span class="badge text-bg-warning">В пути</span>'
+            : '<span class="badge text-bg-primary">Рейс</span>',
           details: `<strong>${UI.escape(route ? route.name : `Маршрут #${t.route_id}`)}</strong> · ${UI.escape(driverName)}${wb ? ` · <span class="font-monospace">${UI.escape(wb.waybill_number)}</span>` : ''}`,
-          amountHtml: `<span class="text-success fw-semibold">+${UI.formatMoney(t.total_cost)}</span>`,
+          amountHtml: isInProgress
+            ? `<span class="text-secondary" title="Договорная стоимость (рейс ещё не завершён)">план ${UI.formatMoney(t.total_cost)}</span>`
+            : `<span class="text-success fw-semibold">+${UI.formatMoney(t.total_cost)}</span>`,
         })
       })
       fuelings.forEach((f) => {
@@ -491,7 +505,7 @@ window.Pages.vehicles = async function renderVehiclesPage() {
           dateText: UI.formatDate(m.service_date),
           odoSort: m.mileage_at_service,
           odoHtml: `<strong>${UI.formatNumber(m.mileage_at_service)} км</strong>`,
-          badge: '<span class="badge text-bg-warning">ТО / Ремонт</span>',
+          badge: '<span class="badge text-bg-secondary">ТО / Ремонт</span>',
           details: UI.escape(m.description),
           amountHtml: `<span class="text-danger fw-semibold">−${UI.formatMoney(m.cost)}</span>`,
         })
@@ -599,7 +613,7 @@ window.Pages.vehicles = async function renderVehiclesPage() {
                     <th>Время</th>
                     <th class="text-end">Одометр и пробег</th>
                     <th class="text-end">Топливный баланс</th>
-                    <th class="text-end">Выручка</th>
+                    <th class="text-end">Стоимость</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -611,6 +625,7 @@ window.Pages.vehicles = async function renderVehiclesPage() {
                       const tariffName = tariffsMap.get(t.tariff_id) || `Тариф #${t.tariff_id}`
                       const tFuel = fuelingsByTrip.get(t.id) || []
                       const fueledLiters = tFuel.reduce((s, f) => s + Number(f.volume_liters || 0), 0)
+                      const isInProgress = !t.arrival_time
 
                       let odoHtml = '<span class="text-secondary">—</span>'
                       let fuelHtml = '<span class="text-secondary">—</span>'
@@ -640,6 +655,11 @@ window.Pages.vehicles = async function renderVehiclesPage() {
                         `
                       }
 
+                      const costHtml = isInProgress
+                        ? `<div class="text-secondary">${UI.formatMoney(t.total_cost)}</div>
+                           <div class="text-warning-emphasis" style="font-size: 11px">план (в пути)</div>`
+                        : `<span class="fw-semibold">${UI.formatMoney(t.total_cost)}</span>`
+
                       return `
                         <tr>
                           <td class="text-nowrap">
@@ -656,7 +676,7 @@ window.Pages.vehicles = async function renderVehiclesPage() {
                           </td>
                           <td class="text-end text-nowrap">${odoHtml}</td>
                           <td class="text-end text-nowrap">${fuelHtml}</td>
-                          <td class="text-end fw-semibold text-nowrap">${UI.formatMoney(t.total_cost)}</td>
+                          <td class="text-end text-nowrap">${costHtml}</td>
                         </tr>
                       `
                     })
