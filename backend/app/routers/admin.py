@@ -40,11 +40,26 @@ class BackupItemOut(BaseModel):
     size_bytes: int
     created_at: datetime
     sha256: Optional[str] = None
+    remote_status: Optional[str] = None
+    remote_path: Optional[str] = None
 
 
 class BackupCreateOut(BackupItemOut):
     toc_entries: int
     removed_old_backups: list[str]
+
+
+class BackupLogItemOut(BaseModel):
+    started_at: str
+    finished_at: str
+    status: str
+    filename: Optional[str] = None
+    size_bytes: Optional[int] = None
+    sha256: Optional[str] = None
+    remote_status: Optional[str] = None
+    remote_path: Optional[str] = None
+    triggered_by: str
+    message: str
 
 
 @router.get("/stats", response_model=AdminStatsOut)
@@ -100,16 +115,27 @@ def get_backups_list(
     return [BackupItemOut(**item) for item in backup_db.list_backups()]
 
 
+@router.get("/backups/logs", response_model=list[BackupLogItemOut])
+def get_backups_logs(
+    limit: int = 50,
+    _: User = Depends(require_roles(*ADMIN_ROLES)),
+) -> list[BackupLogItemOut]:
+    return [BackupLogItemOut(**item) for item in backup_db.read_backup_logs(limit=limit)]
+
+
 @router.post(
     "/backups",
     response_model=BackupCreateOut,
     status_code=status.HTTP_201_CREATED,
 )
 def trigger_backup(
-    _: User = Depends(require_roles(*ADMIN_ROLES)),
+    current_user: User = Depends(require_roles(*ADMIN_ROLES)),
 ) -> BackupCreateOut:
     try:
-        info = backup_db.create_backup(database_url=settings.database_url)
+        info = backup_db.create_backup(
+            database_url=settings.database_url,
+            triggered_by=getattr(current_user, "username", "admin"),
+        )
     except FileNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -128,6 +154,8 @@ def trigger_backup(
         sha256=info["sha256"],
         toc_entries=info["toc_entries"],
         removed_old_backups=info["removed_old_backups"],
+        remote_status=info["remote_status"],
+        remote_path=info["remote_path"],
     )
 
 

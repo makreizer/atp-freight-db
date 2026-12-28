@@ -1,4 +1,4 @@
-﻿import os
+import os
 import signal
 import subprocess
 import sys
@@ -18,9 +18,12 @@ def handle_signal(signum, frame) -> None:
 def run_backup() -> None:
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print(f"[backup-scheduler] {ts} — запуск резервного копирования...", flush=True)
-    result = subprocess.run([sys.executable, BACKUP_SCRIPT], check=False)
+    result = subprocess.run(
+        [sys.executable, BACKUP_SCRIPT, "--triggered-by", "scheduler"],
+        check=False,
+    )
     if result.returncode == 0:
-        print("[backup-scheduler] Резервная копия успешно создана.", flush=True)
+        print("[backup-scheduler] Резервная копия успешно создана и передана на SFTP.", flush=True)
     else:
         print(f"[backup-scheduler] Ошибка резервного копирования (код {result.returncode}).", flush=True)
 

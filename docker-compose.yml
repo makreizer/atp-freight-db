@@ -29,6 +29,21 @@ services:
       timeout: 5s
       retries: 10
 
+  sftp:
+    image: atmoz/sftp:alpine
+    container_name: atp_sftp
+    restart: unless-stopped
+    command: "${BACKUP_SFTP_USER:-atp_backup}:${BACKUP_SFTP_PASSWORD:-atp_sftp_pass_2026}:::upload"
+    ports:
+      - "${BACKUP_SFTP_PORT_HOST:-2222}:22"
+    volumes:
+      - sftp_data:/home/${BACKUP_SFTP_USER:-atp_backup}/upload
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   init:
     build:
       context: .
@@ -69,6 +84,12 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       SECRET_KEY: ${SECRET_KEY:-atp-dev-super-secret-key-2026-secure}
+      BACKUP_SFTP_HOST: sftp
+      BACKUP_SFTP_PORT: 22
+      BACKUP_SFTP_USER: ${BACKUP_SFTP_USER:-atp_backup}
+      BACKUP_SFTP_PASSWORD: ${BACKUP_SFTP_PASSWORD:-atp_sftp_pass_2026}
+      BACKUP_SFTP_DIR: ${BACKUP_SFTP_DIR:-upload}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
     ports:
       - "8000:8000"
     volumes:
@@ -83,6 +104,8 @@ services:
       init:
         condition: service_completed_successfully
       redis:
+        condition: service_healthy
+      sftp:
         condition: service_healthy
 
   backup:
@@ -103,12 +126,20 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atp_app}:${POSTGRES_PASSWORD:-atp_strong_password_2026}@postgres:5432/${POSTGRES_DB:-atp_freight}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
+      BACKUP_SFTP_HOST: sftp
+      BACKUP_SFTP_PORT: 22
+      BACKUP_SFTP_USER: ${BACKUP_SFTP_USER:-atp_backup}
+      BACKUP_SFTP_PASSWORD: ${BACKUP_SFTP_PASSWORD:-atp_sftp_pass_2026}
+      BACKUP_SFTP_DIR: ${BACKUP_SFTP_DIR:-upload}
     command: ["python", "/workspace/database/backup/scheduler.py"]
     volumes:
       - ./database/backup/dumps:/workspace/database/backup/dumps
     depends_on:
       init:
         condition: service_completed_successfully
+      sftp:
+        condition: service_healthy
 
 volumes:
   pg_data:
+  sftp_data:
