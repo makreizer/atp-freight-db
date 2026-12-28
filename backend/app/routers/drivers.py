@@ -5,6 +5,7 @@ from sqlalchemy import asc, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.cache import cache_invalidate_prefix
 from app.database import get_db
 from app.models import Driver, DriverCategory, LicenseCategory, User
 from app.schemas.common import MessageResponse, PaginatedResponse
@@ -28,6 +29,7 @@ WRITE_ROLES = ("admin",)
 def commit_or_conflict(db: Session, conflict_detail: str) -> None:
     try:
         db.commit()
+        cache_invalidate_prefix("reports")
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
@@ -283,4 +285,5 @@ def remove_driver_category(
 
     db.delete(link)
     db.commit()
+    cache_invalidate_prefix("reports")
     return serialize_driver(load_driver_or_404(db, driver_id))

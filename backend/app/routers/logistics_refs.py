@@ -6,6 +6,7 @@ from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.cache import cache_invalidate_prefix
 from app.database import get_db
 from app.models import Client, Route, RoutePoint, Tariff, User
 from app.schemas.common import MessageResponse, PaginatedResponse
@@ -33,6 +34,7 @@ ROUTE_READ_ROLES = ("admin", "dispatcher", "mechanic")
 def commit_or_conflict(db: Session, conflict_detail: str) -> None:
     try:
         db.commit()
+        cache_invalidate_prefix("reports")
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(

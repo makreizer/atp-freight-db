@@ -6,6 +6,7 @@ from sqlalchemy import asc, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.cache import cache_invalidate_prefix
 from app.database import get_db
 from app.models import Cargo, Client, TransportRequest, User
 from app.schemas.common import MessageResponse, PaginatedResponse
@@ -28,6 +29,7 @@ DISPATCH_ROLES = ("admin", "dispatcher")
 def commit_or_conflict(db: Session, conflict_detail: str) -> None:
     try:
         db.commit()
+        cache_invalidate_prefix("reports")
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
@@ -284,4 +286,5 @@ def delete_cargo(
 
     db.delete(cargo)
     db.commit()
+    cache_invalidate_prefix("reports")
     return MessageResponse(detail="Груз удалён")
