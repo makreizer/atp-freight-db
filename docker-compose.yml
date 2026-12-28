@@ -33,7 +33,13 @@ services:
     image: atmoz/sftp:alpine
     container_name: atp_sftp
     restart: unless-stopped
-    command: "${BACKUP_SFTP_USER:-atp_backup}:${BACKUP_SFTP_PASSWORD:-atp_sftp_pass_2026}:::upload"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'mkdir -p /home/${BACKUP_SFTP_USER:-atp_backup}/upload && chown -R 1001:100 /home/${BACKUP_SFTP_USER:-atp_backup}/upload && exec /entrypoint "$$@"'
+      - --
+    command:
+      - "${BACKUP_SFTP_USER:-atp_backup}:${BACKUP_SFTP_PASSWORD:-atp_sftp_pass_2026}:1001:100:upload"
     ports:
       - "${BACKUP_SFTP_PORT_HOST:-2222}:22"
     volumes:
