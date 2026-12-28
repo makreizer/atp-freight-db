@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 BASE_DIR = Path("/workspace/database")
+BACKEND_DIR = Path("/workspace/backend")
 PG_ENV = {
     **os.environ,
     "PGPASSWORD": os.environ.get("POSTGRES_PASSWORD", "atp_strong_password_2026"),
@@ -19,21 +20,30 @@ def run_psql(args: list[str], check: bool = True) -> subprocess.CompletedProcess
     return subprocess.run(cmd, env=PG_ENV, check=check, text=True, capture_output=True)
 
 
+def run_alembic_upgrade() -> None:
+    print("[init] Применяем миграции Alembic (alembic upgrade head)...")
+    subprocess.run(["alembic", "upgrade", "head"], cwd=str(BACKEND_DIR), check=True)
+
+
 def main() -> None:
     res = run_psql(["-tAc", "SELECT to_regclass('public.users');"])
-    if res.stdout.strip() == "users":
-        print("[init] Схема БД уже инициализирована, повторное заполнение не требуется.")
+    already_initialized = res.stdout.strip() == "users"
+
+    if already_initialized:
+        print("[init] База данных уже инициализирована, проверяем актуальность миграций...")
+        run_alembic_upgrade()
+        print("[init] Миграции актуальны.")
         return
 
-    print("[init] Применяем database/schema.sql...")
-    run_psql(["-v", "ON_ERROR_STOP=1", "-f", str(BASE_DIR / "schema.sql")])
+    print("[init] Чистая БД — создаём схему через Alembic...")
+    run_alembic_upgrade()
 
     roles_file = BASE_DIR / "roles.sql"
     if roles_file.exists():
         print("[init] Применяем database/roles.sql...")
         r = run_psql(["-f", str(roles_file)], check=False)
         if r.returncode != 0:
-            print(f"[init] Предупреждение roles.sql (возможно, роли уже созданы): {r.stderr.strip()}")
+            print(f"[init] Предупреждение roles.sql: {r.stderr.strip()}")
 
     seed_file = BASE_DIR / "seeds" / "seed_data.py"
     if seed_file.exists():

@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -25,11 +26,20 @@ from app.database import Base
 
 class Client(Base):
     __tablename__ = "clients"
+    __table_args__ = (
+        CheckConstraint(
+            "tier IN ('standard', 'regular', 'vip')",
+            name="chk_client_tier",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     contact_person: Mapped[str] = mapped_column(String(150), nullable=False)
     phone: Mapped[str] = mapped_column(String(30), unique=True, nullable=False)
+    tier: Mapped[str] = mapped_column(
+        String(20), default="standard", server_default=text("'standard'"), nullable=False
+    )
 
     requests: Mapped[list[TransportRequest]] = relationship(back_populates="client")
 
@@ -156,6 +166,7 @@ class Trip(Base):
         DateTime(timezone=True), nullable=True
     )
     total_cost: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     request: Mapped[TransportRequest] = relationship(back_populates="trips")
     vehicle: Mapped["Vehicle"] = relationship(back_populates="trips")
