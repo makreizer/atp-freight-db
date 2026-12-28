@@ -29,6 +29,27 @@ services:
       timeout: 5s
       retries: 10
 
+  init:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: atp_init
+    restart: "no"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-atp_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atp_strong_password_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-atp_freight}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atp_app}:${POSTGRES_PASSWORD:-atp_strong_password_2026}@postgres:5432/${POSTGRES_DB:-atp_freight}
+    command: ["python", "/workspace/database/init_container.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backend:
     build:
       context: .
@@ -47,17 +68,47 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atp_app}:${POSTGRES_PASSWORD:-atp_strong_password_2026}@postgres:5432/${POSTGRES_DB:-atp_freight}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      SECRET_KEY: ${SECRET_KEY:-atp-dev-super-secret-key-2026}
+      SECRET_KEY: ${SECRET_KEY:-atp-dev-super-secret-key-2026-secure}
     ports:
       - "8000:8000"
     volumes:
       - ./database/backup/dumps:/workspace/database/backup/dumps
       - ./frontend:/workspace/frontend:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     depends_on:
-      postgres:
-        condition: service_healthy
+      init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
+
+  backup:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: atp_backup
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-atp_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-atp_strong_password_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-atp_freight}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atp_app}:${POSTGRES_PASSWORD:-atp_strong_password_2026}@postgres:5432/${POSTGRES_DB:-atp_freight}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
+    command: ["python", "/workspace/database/backup/scheduler.py"]
+    volumes:
+      - ./database/backup/dumps:/workspace/database/backup/dumps
+    depends_on:
+      init:
+        condition: service_completed_successfully
 
 volumes:
   pg_data:

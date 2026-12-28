@@ -34,3 +34,6 @@ Thumbs.db
 database/backup/dumps/
 
 screenshots/
+
+database/backup/dumps/*.dump
+database/backup/dumps/*.sha256
